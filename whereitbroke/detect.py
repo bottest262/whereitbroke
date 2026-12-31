@@ -12,6 +12,8 @@ CALLER = re.compile(r"unexpected keyword|missing \d+ required|TypeError|invalid 
 SERVICE = re.compile(r"rate.?limit|429|50[0234]\b|InternalServerError|timed? ?out|Timeout|connection|unauthori[sz]ed|40[134]\b|forbidden|quota|UnboundLocalError|could not convert|unsupported", re.I)
 FINAL = re.compile(r"final.?answer|^submit|^finish|^answer$", re.I)
 NOTHING = re.compile(r"no results? found|not found|no such file|does not exist|FileNotFound|unsupported|could not convert|less restrictive", re.I)
+EMPTY = re.compile(r"no results? found|not found|could not (?:find|access|retrieve|locate|be found)|unable to|does not exist|\b40[34]\b|error|failed|no such file|was not able", re.I)
+GAVE_UP = re.compile(r"unable to|could not|couldn.t|was not able|not found|no results? found|does not include|failed to", re.I)
 HTML = re.compile(r"</?(?:span|div|p|br|code|pre|b|i|a|table|tr|td|ul|li|img|html|body|script)>", re.I)
 TAG = re.compile(r"(?:write|end with|finish with|add|append|include|output)[^.\n]{0,60}?(<\/?[a-z_]{3,20}>)", re.I)
 
@@ -159,7 +161,29 @@ def announced_not_called(r):
                 yield m, "announced_but_not_called", "talks about using %s, but the code it runs never calls it" % t, .7
                 break
 
-DETECTORS = [answered_from_nothing, announced_not_called, failed_calls, broken_output, repeated_calls, missing_marker, unbacked_claim]
+def gave_up_and_answered(r):
+    """The final answer comes straight after look-ups that failed, with nothing usable in between."""
+    for m in r.llm:
+        if not any(FINAL.search(t["tool_name"]) and r.caller(t) is m for t in r.tool):
+            continue
+        a, bad = r.agent[m["span_id"]], []
+        for x in reversed(r.s[:r.s.index(m)]):
+            if r.agent[x["span_id"]] != a:
+                continue
+            if x["kind"] == "TOOL" and not FINAL.search(x["tool_name"]):
+                if x["status"] == "ERROR" or len(x["tool_result"] or "") < 600 and EMPTY.search(x["tool_result"] or ""):
+                    bad.append(x)
+                else:
+                    break
+            elif x["kind"] == "AGENT" and x["status"] != "ERROR":
+                if not GAVE_UP.search((x["output_text"] or "")[:500]):
+                    break
+                bad.append(x)
+        if bad:
+            x = bad[0]
+            yield m, "answered_after_failure", "gives a final answer although the last thing it tried (%s, step %s) failed: %s" % (x["tool_name"] or x["name"], x["step_index"], (x["status_message"] or x["tool_result"] or x["output_text"] or "")[:260]), .75
+
+DETECTORS = [gave_up_and_answered, answered_from_nothing, announced_not_called, failed_calls, broken_output, repeated_calls, missing_marker, unbacked_claim]
 
 def find(spans):
     r, best = Run(spans), {}
@@ -169,3 +193,27 @@ def find(spans):
             if k not in best or conf > best[k]["confidence"]:
                 best[k] = {"trace_id": s["trace_id"], "span_id": s["span_id"], "step": s["step_index"], "name": s["name"], "failure": kind, "why": why, "confidence": conf}
     return sorted(best.values(), key=lambda f: f["step"])
+
+
+# How often people called a step carrying this finding a serious mistake (TRAIL, tuning half, rounded).
+SERIOUS = {"answered_without_looking": .8, "answered_after_failure": .6, "model_service_failure": .5, "announced_but_not_called": .35,
+           "claim_without_evidence": .25, "bad_tool_call": .25, "repeated_failed_call": .2, "broken_code_or_format": .15}
+
+def blame(spans, findings=None):
+    """The one step to look at first, with the findings that point at it and the ones that came before it.
+
+    A step several rules agree on outranks a step with one finding; on a near tie the later step wins,
+    because an early slip that the agent recovered from did not decide the outcome.
+    """
+    F = find(spans) if findings is None else findings
+    if not F:
+        return None
+    score = defaultdict(float)
+    for f in F:
+        score[f["span_id"]] += SERIOUS.get(f["failure"], .1)
+    step = {f["span_id"]: f["step"] for f in F}
+    top = max(score, key=lambda k: score[k] + .1 * step[k] / len(spans))
+    mine = sorted((f for f in F if f["span_id"] == top), key=lambda f: -SERIOUS.get(f["failure"], .1))
+    return {"trace_id": mine[0]["trace_id"], "span_id": top, "step": step[top], "name": mine[0]["name"], "score": round(score[top], 2),
+            "reasons": [{"failure": f["failure"], "why": f["why"]} for f in mine],
+            "before": [{"step": f["step"], "failure": f["failure"]} for f in F if f["step"] < step[top]]}
