@@ -24,6 +24,23 @@ It looks for:
 | `asked_for_something_missing` | the request could not return anything (no results, no such file) |
 | `claim_without_evidence` | "I have verified…" before any tool returned anything |
 
+## Comparing a bad run with good ones
+
+If the same task has also gone right, `compare` shows where the bad run left the good ones. Wording and extra look-ups differ between any two runs, so it ignores them and compares what each run *did*: the calls that changed something, and the facts it reported back. TrajectDB's `DIFF TRAJECTORIES` lines up the shared beginning.
+
+This is a real run from tau-bench, where a shop agent was asked to move all orders to the customer's address in Washington DC:
+
+```text
+Step 12: modify_pending_order_address did something no good run did.
+The model decided on it at step 11.
+  address1: this run used 271 sunset drive; the closest good run used 565 maple drive
+  zip: this run used 20001; the closest good run used 20307
+  271 sunset drive first appears at step 10 (came back from get_order_details)
+  20001 appears nowhere in the run before that step, so the model supplied it itself
+```
+
+The agent took the street of an address in Dallas, changed the city to Washington, and filled in a ZIP code that no tool had returned.
+
 ## Setup
 
 You need Python 3.10 or newer (no packages to install) and TrajectDB 1.14.2 from its [releases page](https://github.com/future-agi/trajectdb/releases).
@@ -39,9 +56,10 @@ git clone https://github.com/bottest262/whereitbroke && cd whereitbroke
 python -m whereitbroke load examples --project demo
 python -m whereitbroke find --project demo
 python -m whereitbroke report --project demo --out report.html
+python -m whereitbroke compare --project demo --bad b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 --good a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
 ```
 
-`find` prints the findings (`--json` for other programs). `report` writes one HTML page that opens without a server.
+`find` prints the findings (`--json` for other programs). `report` writes one HTML page that opens without a server. `compare` takes one bad run and one or more good runs of the same task.
 
 `examples/` holds two small hand-written runs, one good and one broken. `load` also takes your own file or folder: OpenTelemetry JSON (OTLP), OpenInference spans, TrajectDB span batches, or JSONL. Set `TRAJECTDB_URL` and `TRAJECTDB_API_KEY` if your server is elsewhere.
 
@@ -75,13 +93,31 @@ The more useful question is whether the **one step it names** is a step that peo
 
 "Serious" means the people who labelled the run gave the error a high impact. In 5 of the 67 held-out runs no rule fires, and those count as misses.
 
-To repeat the measurement:
+### Comparing with good runs
+
+Measured on the repeated runs that [tau-bench](https://github.com/sierra-research/tau-bench) publishes (MIT licence): shop and airline agents, 4 or 8 tries per task, each marked pass or fail. The answer key is the task's own list of required actions. `compare` never sees it; it only gets the passing runs of the same task. The rules were tuned on the GPT-4o runs and then scored on the Claude 3.5 Sonnet runs. Both sets cover the same tasks, so the held-out set is new runs, not new tasks.
+
+| What went wrong | Tuning runs | Found | Held-out runs | Found |
+| --- | --- | --- | --- | --- |
+| did something the task did not ask for | 74 | 1.00 | 215 | 0.97 |
+| left out a required action | 66 | 0.86 | 126 | 0.90 |
+| right actions, but did not tell the customer something | 14 | 0.50 | 22 | 0.59 |
+| all failing runs | 154 | 0.90 | 363 | 0.92 |
+
+Many of these runs change something only once, which makes the first row easier than it looks: always naming the last action already scores 0.66 on the held-out runs. In the 99 held-out runs with two or more actions, that guess scores 0.26 and `compare` scores 0.94.
+
+False alarms: when a passing run is compared with the other passing runs, `compare` correctly reports nothing in 0.89 of 808 held-out cases. Most of the rest are facts that one run mentioned and another did not. It needs at least one good run of the same task; without one, use `find`.
+
+### To repeat the measurements
 
 ```bash
 git clone https://github.com/patronus-ai/trail-benchmark
 python -m whereitbroke load "trail-benchmark/benchmarking/data/GAIA" --project trail_gaia
 python -m whereitbroke load "trail-benchmark/benchmarking/data/SWE Bench" --project trail_swe
 python tests/trail_score.py trail-benchmark/benchmarking dev   # or: test
+
+git clone https://github.com/sierra-research/tau-bench
+python tests/tau_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json tau-bench/historical_trajectories/sonnet-35-new-airline.json
 ```
 
 ## Who made this

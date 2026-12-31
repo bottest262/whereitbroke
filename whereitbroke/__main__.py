@@ -1,8 +1,9 @@
 """python -m whereitbroke load <file or folder> --project NAME
 python -m whereitbroke find --project NAME [--trace ID] [--json]
-python -m whereitbroke report --project NAME [--trace ID] [--out report.html]"""
+python -m whereitbroke report --project NAME [--trace ID] [--out report.html]
+python -m whereitbroke compare --project NAME --bad ID --good ID [ID ...] [--json]"""
 import argparse, json, sys
-from . import db, detect, load, report
+from . import compare, db, detect, load, report
 
 def main():
     if hasattr(sys.stdout, "reconfigure"):
@@ -12,6 +13,7 @@ def main():
     a = sub.add_parser("load"); a.add_argument("path"); a.add_argument("--project", default="runs")
     a = sub.add_parser("find"); a.add_argument("--project", default="runs"); a.add_argument("--trace"); a.add_argument("--json", action="store_true")
     a = sub.add_parser("report"); a.add_argument("--project", default="runs"); a.add_argument("--trace"); a.add_argument("--out", default="report.html")
+    a = sub.add_parser("compare"); a.add_argument("--project", default="runs"); a.add_argument("--bad", required=True); a.add_argument("--good", required=True, nargs="+"); a.add_argument("--json", action="store_true")
     o = p.parse_args()
     if o.cmd == "load":
         n = runs = 0
@@ -25,6 +27,17 @@ def main():
         with open(o.out, "w", encoding="utf8") as f:
             f.write(report.html(runs, o.project))
         print("wrote %s (%d runs)" % (o.out, len(runs)))
+        return
+    if o.cmd == "compare":
+        got = {t: detect.runs(o.project, t).get(t) for t in [o.bad, *o.good]}
+        lost = [t for t, s in got.items() if not s]
+        if lost:
+            sys.exit("no such run in project %s: %s" % (o.project, ", ".join(lost)))
+        c = compare.split(got[o.bad], [got[t] for t in o.good])
+        c["shared_steps"] = {t: compare.shared(o.bad, t) for t in o.good}
+        if o.json:
+            print(json.dumps(c, indent=1, ensure_ascii=False)); return
+        print("%s\n%s\nTrajectDB lines up the first %d steps with the good run that stays closest." % (o.bad, compare.explain(c), max(c["shared_steps"].values())))
         return
     spans = detect.runs(o.project, o.trace)
     found = {t: detect.find(s) for t, s in spans.items()}
