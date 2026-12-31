@@ -12,7 +12,8 @@ side = lambda t: "dev" if int(hashlib.sha256(t.encode()).hexdigest(), 16) % 2 ==
 lab = defaultdict(list)
 for p in glob.glob(root + "/processed_annotations_*/*.json"):
     for e in doc(p)["errors"]: lab[os.path.basename(p)[:-5], e["location"]].append(e["category"].strip().lower())
-T = {**detect.runs("trail_gaia"), **detect.runs("trail_swe")}
+P = sys.argv[3].split(",") if len(sys.argv) > 3 else ["trail_gaia", "trail_swe"]
+T = {t: s for p in P for t, s in detect.runs(p).items()}
 T = {t: s for t, s in T.items() if side(t) == part}
 truth = {k for k in lab if k[0] in T}
 F = [f for s in T.values() for f in detect.find(s)]

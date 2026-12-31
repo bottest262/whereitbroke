@@ -46,6 +46,17 @@ def _messages(at, side):
         res.append({"role": d.get("role", ""), "content": text, "calls": [calls[c] for c in sorted(calls)]})
     return res
 
+def _tools(at, msgs):
+    """Names of the tools and helpers this step was told it can use."""
+    names = {str(v) for k, v in at.items() if re.match(r"llm\.tools\.\d+\..*name$", k)}
+    for k, v in at.items():
+        if re.match(r"llm\.tools\.\d+\..*json_schema$", k):
+            names |= set(re.findall(r'"name"\s*:\s*"(\w+)"', _text(v))[:1])
+    for m in msgs:
+        if m["role"] == "system" or m is msgs[0]:
+            names |= set(re.findall(r"^\s*[-*]\s*`?([A-Za-z]\w*_\w+)`?\s*[:(]", m["content"], re.M))
+    return sorted(names)[:60]
+
 def _attrs_otlp(items):
     def val(v):
         for k in ("stringValue", "boolValue", "doubleValue"):
@@ -88,6 +99,7 @@ def _span(raw, at, parent, order):
         "tool_args": _text(at.get("input.value", "")) or raw.get("tool_args") or "" if kind == "TOOL" else json.dumps(calls, ensure_ascii=False) if calls else "",
         "tool_result": out_text if kind == "TOOL" else "", "output_text": out_text,
         "input_messages": [{"role": m["role"] or "user", "content": m["content"]} for m in msgs],
+        "attributes": {"wib.tools": ",".join(_tools(at, msgs))} if kind == "LLM" else {},
         "input_text": msgs[-1]["content"] if msgs else _text(at.get("input.value", "")),
     }
 

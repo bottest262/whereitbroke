@@ -17,7 +17,10 @@ It looks for:
 | `repeated_call` | the same call with the same result as before |
 | `broken_code_or_format` | the step's output could not be parsed or run |
 | `tool_or_service_failure`, `model_service_failure` | the tool or model provider failed, not the agent |
-| `missing_required_marker` | the prompt asked for a marker and the answer lacks it |
+| `missing_required_marker` | the prompt asked for a marker, other steps wrote it, this one did not |
+| `answered_without_looking` | a final answer, although none of the agent's tools returned anything |
+| `announced_but_not_called` | talks about using a tool, but the code never calls it |
+| `asked_for_something_missing` | the request could not return anything (no results, no such file) |
 | `claim_without_evidence` | "I have verified…" before any tool returned anything |
 
 ## Setup
@@ -48,12 +51,14 @@ No language model takes part in the detection. Every finding comes from a rule, 
 
 Measured on [TRAIL](https://github.com/patronus-ai/trail-benchmark) (MIT licence): 148 real agent runs in which people marked 841 errors. Rules are tuned on one half only.
 
-| First version, 1 January 2027 | Precision | Recall |
-| --- | --- | --- |
-| tuning half (79 runs) | 0.36 | 0.31 |
-| held-out half (69 runs) | 0.32 | 0.27 |
+| Version | Half | Precision | Recall |
+| --- | --- | --- | --- |
+| first, 1 January 2027 | tuning (79 runs) | 0.36 | 0.31 |
+| | held out (69 runs) | 0.32 | 0.27 |
+| second, 1 January 2027 | tuning | 0.57 | 0.41 |
+| | held out | 0.50 | 0.33 |
 
-A randomly chosen model or tool step carries a label about 0.22 of the time, so this is a start and not yet good. The weakest rule is `missing_required_marker` (0.16 to 0.20 precision); the strongest on the held-out half is `bad_tool_call` (0.83).
+A randomly chosen model or tool step carries a label about 0.22 of the time. So half of what it reports on unseen runs matches a human label, and it still misses two thirds of the labelled steps. On the held-out half the strongest of the larger rules is `bad_tool_call` (0.83) and the weakest are `tool_or_service_failure` (0 of 8) and `asked_for_something_missing` (0.22).
 
 To repeat the measurement:
 
@@ -61,7 +66,7 @@ To repeat the measurement:
 git clone https://github.com/patronus-ai/trail-benchmark
 python -m whereitbroke load "trail-benchmark/benchmarking/data/GAIA" --project trail_gaia
 python -m whereitbroke load "trail-benchmark/benchmarking/data/SWE Bench" --project trail_swe
-python tests/trail_score.py trail-benchmark/benchmarking dev
+python tests/trail_score.py trail-benchmark/benchmarking dev   # or: test
 ```
 
 ## Who made this
