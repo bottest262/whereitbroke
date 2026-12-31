@@ -1,0 +1,95 @@
+{
+ "spans": [
+  {
+   "trace_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "span_id": "a1a1a1a1a1a1a100",
+   "name": "support-agent",
+   "kind": "AGENT",
+   "status": "OK",
+   "start_ns": 1767225600000000000,
+   "end_ns": 1767225610000000000
+  },
+  {
+   "trace_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "span_id": "a1a1a1a1a1a1a101",
+   "parent_span_id": "a1a1a1a1a1a1a100",
+   "name": "decide",
+   "kind": "LLM",
+   "status": "OK",
+   "start_ns": 1767225601000000000,
+   "end_ns": 1767225601500000000,
+   "status_message": "",
+   "input_messages": [
+    {
+     "role": "user",
+     "content": "Refund order 4821 if it was charged twice. End with <done>"
+    }
+   ],
+   "output_text": "I will look up the invoice. <done>"
+  },
+  {
+   "trace_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "span_id": "a1a1a1a1a1a1a102",
+   "parent_span_id": "a1a1a1a1a1a1a100",
+   "name": "lookup_invoice",
+   "kind": "TOOL",
+   "status": "OK",
+   "start_ns": 1767225602000000000,
+   "end_ns": 1767225602500000000,
+   "status_message": "",
+   "tool_name": "lookup_invoice",
+   "tool_args": "{\"invoice_id\":\"4821\"}",
+   "tool_result": "{\"charges\":2,\"amount_usd\":49.0,\"duplicate\":true}"
+  },
+  {
+   "trace_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "span_id": "a1a1a1a1a1a1a103",
+   "parent_span_id": "a1a1a1a1a1a1a100",
+   "name": "decide",
+   "kind": "LLM",
+   "status": "OK",
+   "start_ns": 1767225603000000000,
+   "end_ns": 1767225603500000000,
+   "status_message": "",
+   "input_messages": [
+    {
+     "role": "user",
+     "content": "Refund order 4821 if it was charged twice. End with <done>"
+    }
+   ],
+   "output_text": "The invoice shows two charges, so one is refunded. <done>"
+  },
+  {
+   "trace_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "span_id": "a1a1a1a1a1a1a104",
+   "parent_span_id": "a1a1a1a1a1a1a100",
+   "name": "refund",
+   "kind": "TOOL",
+   "status": "OK",
+   "start_ns": 1767225604000000000,
+   "end_ns": 1767225604500000000,
+   "status_message": "",
+   "tool_name": "refund",
+   "tool_args": "{\"invoice_id\":\"4821\",\"amount_usd\":49.0}",
+   "tool_result": "{\"refunded\":true,\"id\":\"rf_1\"}"
+  },
+  {
+   "trace_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "span_id": "a1a1a1a1a1a1a105",
+   "parent_span_id": "a1a1a1a1a1a1a100",
+   "name": "answer",
+   "kind": "LLM",
+   "status": "OK",
+   "start_ns": 1767225605000000000,
+   "end_ns": 1767225605500000000,
+   "status_message": "",
+   "input_messages": [
+    {
+     "role": "user",
+     "content": "Refund order 4821 if it was charged twice. End with <done>"
+    }
+   ],
+   "output_text": "Order 4821 was charged twice; 49.00 USD was refunded. <done>"
+  }
+ ]
+}
