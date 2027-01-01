@@ -59,7 +59,7 @@ python -m whereitbroke report --project demo --out report.html
 python -m whereitbroke compare --project demo --bad b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 --good a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
 ```
 
-`find` prints the findings (`--json` for other programs). `report` writes one HTML page that opens without a server. `compare` takes one bad run and one or more good runs of the same task.
+`find` prints the findings (`--json` for other programs). `report` writes one HTML page that opens without a server. `compare` takes one bad run and one or more good runs of the same task; add `--out compare.html` for a page that shows both runs side by side, with the recorded text each wrong value came from.
 
 `examples/` holds two small hand-written runs, one good and one broken. `load` also takes your own file or folder: OpenTelemetry JSON (OTLP), OpenInference spans, TrajectDB span batches, or JSONL. Set `TRAJECTDB_URL` and `TRAJECTDB_API_KEY` if your server is elsewhere.
 

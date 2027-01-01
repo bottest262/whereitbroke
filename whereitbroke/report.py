@@ -1,6 +1,6 @@
 """One self-contained HTML page: for each run, the step to look at first and the recorded text behind it."""
 from html import escape
-from . import detect
+from . import compare, detect
 
 PLAIN = {"bad_tool_call": "Called a tool in a way it does not accept", "repeated_failed_call": "Repeated a call that had already failed",
          "repeated_call": "Repeated a call and got the same result", "broken_code_or_format": "Wrote output that could not be parsed or run",
@@ -20,7 +20,10 @@ article{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 details{border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer;font-weight:600}
 pre{background:var(--code);padding:12px;border-radius:6px;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;margin:8px 0 0}
 .key{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin-top:16px}.key span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--cell)}
-.key .k1::before{background:var(--hit)}.key .k2::before{background:none;border:2px solid var(--near)}.clean{overflow-wrap:anywhere}"""
+.key .k1::before{background:var(--hit)}.key .k2::before{background:none;border:2px solid var(--near)}.clean{overflow-wrap:anywhere}
+.lanes{display:grid;gap:12px}.lanes .strip .same{background:var(--near)}.lanes p{margin-bottom:4px}.lane2 .k1::before{background:var(--hit)}.lane2 .k2::before{background:var(--near);border:0}
+.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.95rem}th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere;min-width:110px}thead th{border-top:0;color:var(--dim);font-weight:600}
+mark{background:var(--near);color:#1c2321;border-radius:3px;padding:0 2px}"""
 
 def _sentence(text, n=300):
     text = " ".join(text.split())
@@ -61,3 +64,62 @@ def html(runs, project=""):
 <div class="key dim"><span class="k1">look here first</span><span class="k2">also has a finding</span><span>nothing found</span></div>%s%s</main></html>""" % (
         escape(project), CSS, escape(project), _count(len(runs), "run"), len(bad), "".join(_run(runs[t], found[t]) for t in bad),
         '<article><h2>No failure found in %s</h2><p class="dim">No rule fired. That is not proof that the answer was right.</p><p class="id clean">%s</p></article>' % (_count(len(clean), "run"), "<br>".join(map(escape, clean))) if clean else "")
+
+def _around(text, values, n=260):
+    """The recorded text around some values, each marked, or nothing when none is there word for word."""
+    text = text or ""
+    low = text.lower()
+    at = sorted((low.find(v), len(v)) for v in values if v in low)
+    if not at:
+        return ""
+    start, out = max(0, at[0][0] - n), ""
+    end, i = at[-1][0] + at[-1][1] + n, start
+    for p, size in at:
+        if p >= i:
+            out += escape(text[i:p]) + "<mark>" + escape(text[p:p + size]) + "</mark>"
+            i = p + size
+    return ("[…] " if start else "") + out + escape(text[i:end]) + (" […]" if end < len(text) else "")
+
+def _lane(title, spans, same, hit):
+    cells = "".join('<li%s title="step %s: %s"></li>' % (' class="hit"' if s["step_index"] == hit else ' class="same"' if i < same else "", s["step_index"], escape(s["name"], True)) for i, s in enumerate(spans))
+    return '<div><p>%s <span class="id">%s</span></p><ol class="strip" role="img" aria-label="%d steps, the first %d in common%s">%s</ol></div>' % (
+        escape(title), escape(spans[0]["trace_id"]), len(spans), same, ", step %s marked" % hit if hit is not None else "", cells)
+
+def _differs(c):
+    from_ = {}
+    for v in c["values"]:
+        o = v["origin"]
+        from_.setdefault(v["field"], []).append("<b>%s</b>: %s" % (escape(v["value"]), "step %s, %s %s" % (o["step"], escape(o["how"]), escape(o["name"])) if o else "nowhere in the run before this step; the model supplied it itself"))
+    rows = "".join("<tr><th scope=row>%s</th><td>%s</td><td>%s</td><td>%s</td></tr>" % (escape(k), escape(b), escape(g), "<br>".join(from_.get(k, ["not text that can be traced"]))) for k, (b, g) in c["fields"].items())
+    return '<div class="wide"><table><thead><tr><th>Argument<th>This run<th>Closest good run<th>Where this run got it</thead><tbody>%s</tbody></table></div>' % rows if rows else ""
+
+def compare_html(c, bad, goods, project=""):
+    """One bad run beside the good run it follows longest. c: compare.split() plus shared_steps."""
+    lines = compare.explain(c).split("\n")
+    near = (c.get("closest_good") or {}).get("trace_id") or max(c["shared_steps"], key=c["shared_steps"].get)
+    good = goods[near]
+    good_hit = (c.get("closest_good") or {}).get("step")
+    same = c["shared_steps"][near]
+    by = {s["step_index"]: s for s in bad}
+    if c["kind"] == "different_action":
+        body = _differs(c)
+        who = by.get(c.get("decided_at"))
+        proof = [_block("The call, as recorded (step %s)" % c["step"], "%s(%s)" % (c["call"], c["args"]), True)]
+        steps = {}
+        for v in c["values"]:
+            if v["origin"] and v["value"] not in steps.setdefault(v["origin"]["step"], []):
+                steps[v["origin"]["step"]].append(v["value"])
+        for n, values in sorted(steps.items()):
+            text = next((t for t in (_around(by[n][k], values) for k in ("tool_result", "input_text", "output_text")) if t), "")
+            if text:
+                proof.append("<details open><summary>Where %s first appeared (step %s)</summary><pre>%s</pre></details>" % (escape(" and ".join(values)), n, text))
+        proof.append(_block("What the model wrote when it decided (step %s)" % c["decided_at"], _cut(who["output_text"], 2500, True)) if who else "")
+        body += "".join(proof)
+    else:
+        body = '<ul class="why">%s</ul>' % "".join("<li>%s</li>" % escape(x.strip()) for x in lines[1:-1])
+    if c["missing"] and c["kind"] == "different_action":
+        body += _block("Calls every good run made and this one did not (%d)" % len(c["missing"]), "\n".join("%s(%s)" % (m["call"], m["args"]) for m in c["missing"]))
+    return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Where it left the good runs: %s</title><style>%s</style><main>
+<h1>Where it left the good runs</h1><p class="dim">Project %s. One bad run compared with %s of the same task. Every line points at a recorded step; no language model wrote it.</p>
+<article><h2>%s</h2><div class="lanes">%s%s</div><div class="key dim lane2"><span class="k2">same kind of step in both, lined up by TrajectDB</span><span class="k1">where they part</span><span>other steps</span></div>%s</article></main></html>""" % (
+        escape(project), CSS, escape(project), _count(c["good_runs"], "good run"), escape(lines[0]), _lane("Bad run", bad, same, c["step"]), _lane("Good run", good, same, good_hit), body)
