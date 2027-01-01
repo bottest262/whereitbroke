@@ -22,6 +22,7 @@ It looks for:
 | `answered_after_failure` | a final answer straight after a look-up that failed, with nothing usable in between |
 | `announced_but_not_called` | talks about using a tool, but the code never calls it |
 | `asked_for_something_missing` | the request could not return anything (no results, no such file) |
+| `made_up_value` | a call used an id or code that nothing in the run had mentioned before |
 | `claim_without_evidence` | "I have verified…" before any tool returned anything |
 
 ## Comparing a bad run with good ones
@@ -80,7 +81,7 @@ Measured on [TRAIL](https://github.com/patronus-ai/trail-benchmark) (MIT licence
 | second, 1 January 2027 | tuning | 0.57 | 0.41 |
 | | held out | 0.50 | 0.33 |
 | third, 1 January 2027 | tuning | 0.57 | 0.42 |
-| | held out | 0.51 | 0.34 |
+| | held out | 0.51 | 0.35 |
 
 A randomly chosen model or tool step carries a label about 0.22 of the time. So half of what it reports on unseen runs matches a human label, and it still misses two thirds of the labelled steps. On the held-out half the strongest of the larger rules is `bad_tool_call` (0.83) and the weakest are `tool_or_service_failure` (0 of 8) and `asked_for_something_missing` (0.22).
 

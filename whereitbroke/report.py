@@ -2,7 +2,7 @@
 from html import escape
 from . import compare, detect
 
-PLAIN = {"bad_tool_call": "Called a tool in a way it does not accept", "repeated_failed_call": "Repeated a call that had already failed",
+PLAIN = {"made_up_value": "Used an id or code that nothing had given it", "bad_tool_call": "Called a tool in a way it does not accept", "repeated_failed_call": "Repeated a call that had already failed",
          "repeated_call": "Repeated a call and got the same result", "broken_code_or_format": "Wrote output that could not be parsed or run",
          "tool_or_service_failure": "The tool failed on its own side", "model_service_failure": "The model provider failed",
          "missing_required_marker": "Left out a marker the prompt asks for", "answered_without_looking": "Answered without looking anything up",

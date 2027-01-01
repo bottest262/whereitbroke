@@ -22,6 +22,7 @@ B = [call(1, "find_user", id="u1"), call(2, "set_address", items=["b", "a"], zip
 c = compare.split(B, [G])
 assert (c["kind"], c["step"], list(c["fields"])) == ("different_action", 2, ["zip"]), c
 assert c["values"][0]["origin"] is None and "20001 appears nowhere" in compare.explain(c)
+assert [f["failure"] for f in detect.find(B)] == ["made_up_value"] and "20001" in detect.find(B)[0]["why"], detect.find(B)
 B[0]["tool_result"] = "<i>20001</i> was not found"
 c = {**compare.split(B, [G]), "shared_steps": {"t": 1}}
 page = report.compare_html(c, B, {"t": G}, "<b>")

@@ -183,7 +183,35 @@ def gave_up_and_answered(r):
             x = bad[0]
             yield m, "answered_after_failure", "gives a final answer although the last thing it tried (%s, step %s) failed: %s" % (x["tool_name"] or x["name"], x["step_index"], (x["status_message"] or x["tool_result"] or x["output_text"] or "")[:260]), .75
 
-DETECTORS = [gave_up_and_answered, answered_from_nothing, announced_not_called, failed_calls, broken_output, repeated_calls, missing_marker, unbacked_claim]
+def _words(text):
+    return " " + re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip() + " "
+
+def _values(v):
+    if isinstance(v, (list, tuple, dict)):
+        return [y for x in (v.values() if isinstance(v, dict) else v) for y in _values(x)]
+    return [str(v)] if isinstance(v, (str, int, float)) and not isinstance(v, bool) else []
+
+# Ids, codes, file names. Short numbers and dates are left out (an agent may work those out itself),
+# and so are search words and web addresses (trying one that nobody mentioned is normal).
+CODE = re.compile(r"(?![\d.,]{1,4}$|-?[\d,]+\.\d+$|(?:19|20)\d\d-?[01]\d-?[0-3]\d)(?=.*\d)[#\w.@+-]{3,80}")
+
+def made_up_value(r):
+    """An id or code in a call that nothing in the run had mentioned before."""
+    seen = " "
+    for x in r.s:
+        if x["kind"] == "TOOL" and not FINAL.search(x["tool_name"] or ""):
+            try:
+                args = json.loads(x["tool_args"] or "")
+            except ValueError:
+                args = None
+            for k, v in (args.items() if isinstance(args, dict) else []):
+                new = [y for y in _values(v) if CODE.fullmatch(y) and _words(y) not in seen]
+                if new:
+                    yield r.caller(x) or x, "made_up_value", "%s was called with %s = %s, which appears nowhere in the run before this step" % (x["tool_name"], k, new[0]), .8
+                    break
+        seen += _words(x["input_text"]) + _words(x["tool_result"] if x["kind"] == "TOOL" else x["output_text"] if x["kind"] not in ("LLM", "CHAIN", "AGENT") else "")
+
+DETECTORS = [made_up_value, gave_up_and_answered, answered_from_nothing, announced_not_called, failed_calls, broken_output, repeated_calls, missing_marker, unbacked_claim]
 
 def find(spans):
     r, best = Run(spans), {}
@@ -196,7 +224,7 @@ def find(spans):
 
 
 # How often people called a step carrying this finding a serious mistake (TRAIL, tuning half, rounded).
-SERIOUS = {"answered_without_looking": .8, "answered_after_failure": .6, "model_service_failure": .5, "announced_but_not_called": .35,
+SERIOUS = {"answered_without_looking": .8, "answered_after_failure": .6, "made_up_value": .5, "model_service_failure": .5, "announced_but_not_called": .35,
            "claim_without_evidence": .25, "bad_tool_call": .25, "repeated_failed_call": .2, "broken_code_or_format": .15}
 
 def blame(spans, findings=None):
