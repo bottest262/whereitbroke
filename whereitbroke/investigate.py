@@ -8,8 +8,8 @@ The language model only proposes. Three things decide what is reported:
 Any OpenAI-compatible server will do, a small local one included. WIB_LLM_URL, WIB_LLM_MODEL and
 WIB_LLM_KEY say where it is.
 """
-import json, os, re, urllib.request
-from . import compare, db, detect
+import json, os, re, time, urllib.request
+from . import compare, db, detect, trace
 
 KINDS = {"contradicts_record": "states or uses something that differs from what a tool or the user said earlier",
          "breaks_instruction": "does something the instructions forbid, or skips something they require first",
@@ -22,19 +22,27 @@ SUSPECT = {"type": "object", "required": ["suspicions"], "properties": {"suspici
         "against_step": {"type": "integer"}, "against_quote": {"type": "string", "maxLength": 240}, "why": {"type": "string", "maxLength": 300}}}}}}
 VERDICT = {"type": "object", "required": ["reason", "verdict"], "properties": {"reason": {"type": "string", "maxLength": 400}, "verdict": {"enum": ["proved", "not proved"]}}}
 
-def ask(system, user, schema, limit=1200):
-    body = {"model": os.environ.get("WIB_LLM_MODEL", "local"), "temperature": 0, "max_tokens": limit, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}, "chat_template_kwargs": {"enable_thinking": False}}
+def ask(system, user, schema, limit=1200, log=None, name="ask"):
+    """One question to the model, answered as JSON in the given shape. An unusable answer comes back as {}."""
+    effort = os.environ.get("WIB_THINK", "")  # empty: answer at once; otherwise let the model think first
+    model = os.environ.get("WIB_LLM_MODEL", "local")
+    body = {"model": model, "temperature": 0, "max_tokens": limit + (3000 if effort else 0), "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}},
+            "chat_template_kwargs": {"enable_thinking": bool(effort), "reasoning_effort": effort or "low"}}
     h = {"content-type": "application/json"}
     if os.environ.get("WIB_LLM_KEY"):
         h["authorization"] = "Bearer " + os.environ["WIB_LLM_KEY"]
-    url = os.environ.get("WIB_LLM_URL", "http://127.0.0.1:8080/v1").rstrip("/") + "/chat/completions"
-    with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), h), timeout=600) as f:
-        text = json.loads(f.read())["choices"][0]["message"]["content"]
+    url, t0 = os.environ.get("WIB_LLM_URL", "http://127.0.0.1:8080/v1").rstrip("/") + "/chat/completions", time.time_ns()
+    with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), h), timeout=900) as f:
+        r = json.loads(f.read())
+    text = r["choices"][0]["message"].get("content") or ""
     try:
-        return json.loads(text)
+        out = json.loads(text)
     except ValueError:  # cut off at the limit
-        return {}
+        out = {}
+    if log:
+        log.add("LLM", name, t0, user, text, bool(out), model=r.get("model") or model, used=r.get("usage") or {}, messages=body["messages"])
+    return out
 
 def _flat(text):
     return " ".join((text or "").split())
@@ -96,51 +104,170 @@ def look_up(trace, step, quote):
     return None
 
 def asked(spans, before):
-    """What the person wrote, step by step. In recorded chats the new text a model step gets is the person's, unless a tool sent it."""
+    """The conversation up to a step: what the person wrote, and what the agent had just said to them.
+    The new text a model step gets is the person's, unless a tool sent it."""
     new, tools = heard(spans), " ".join(_flat(s["tool_result"]) for s in spans if s["kind"] == "TOOL")
     first = next((s["step_index"] for s in spans if s["kind"] == "LLM"), None)
-    L = []
-    for step, text in new.items():
-        if step <= before and text:
-            own_words = "\n".join(p for p in text.split("\n") if _flat(p) and _flat(p) not in tools)
-            if own_words:
-                L.append("[step %d] %s" % (step, _short(own_words.split("\n")[-1] if step == first else own_words, 700)))
+    L, said = [], None
+    for s in spans:
+        if s["kind"] != "LLM" or s["step_index"] > before:
+            continue
+        own_words = "\n".join(p for p in new.get(s["step_index"], "").split("\n") if _flat(p) and _flat(p) not in tools)
+        if own_words:
+            if said:
+                L.append("agent (step %d): %s" % (said[0], _short(said[1], 420)))
+            L.append("customer: %s" % _short(own_words.split("\n")[-1] if s["step_index"] == first else own_words, 700))
+            said = None
+        if s["output_text"]:
+            said = s["step_index"], s["output_text"]
     return "\n".join(L)
 
+def _small(d, room=420):
+    """A record on one line: plain fields first, long lists only counted."""
+    L = []
+    for k, v in d.items():
+        if isinstance(v, list) and len(json.dumps(v)) > 160:
+            v = "(%d entries)" % len(v)
+        elif isinstance(v, dict) and len(json.dumps(v)) > 260:
+            v = "(%d entries)" % len(v)
+        L.append("%s: %s" % (k, v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)))
+    return _short("{" + ", ".join(L) + "}", room)
+
+def _holders(node, value, above=()):
+    """Every smallest record that holds the value, with the records around it."""
+    if isinstance(node, dict):
+        if value in node and isinstance(node[value], dict):
+            yield node[value], above + (node,)
+        elif any(not isinstance(v, (dict, list)) and str(v).lower() == value.lower() for v in node.values()):
+            yield node, above
+        for v in node.values():
+            if isinstance(v, (dict, list)):
+                yield from _holders(v, value, above + (node,))
+    elif isinstance(node, list):
+        for v in node:
+            if isinstance(v, (dict, list)):
+                yield from _holders(v, value, above)
+
+def records(spans, value, before):
+    """What the tools said about an id before this step: [(step, tool, record, where it sits)]."""
+    out, seen = [], set()
+    for s in spans:
+        if s["kind"] != "TOOL" or s["step_index"] >= before or value.lower() not in (s["tool_result"] or "").lower():
+            continue
+        try:
+            data = json.loads(s["tool_result"])
+        except ValueError:
+            continue
+        for rec, above in _holders(data, value):
+            around = {k: v for d in above[-2:] for k, v in d.items() if not isinstance(v, (dict, list)) and v not in rec.values()}
+            text = _small(rec) + (" inside " + _small(around, 200) if around else "")
+            if text not in seen:
+                seen.add(text); out.append((s["step_index"], s["tool_name"], rec, text))
+    return out
+
+def _differences(a, b):
+    """Fields in which two records of the same make differ."""
+    fa, fb = ({**{k: v for k, v in r.items() if not isinstance(v, (dict, list))}, **{k: v for d in r.values() if isinstance(d, dict) for k, v in d.items()}} for r in (a, b))
+    return ["%s: %s -> %s" % (k, fa[k], fb[k]) for k in fa if k in fb and fa[k] != fb[k] and not k.endswith("id")]
+
+def _rank(rec, spans, before):
+    """Where a record stands among the others it was listed with: cheapest, third of eight, ..."""
+    for s in spans:
+        if s["kind"] == "TOOL" and s["step_index"] < before:
+            try:
+                data = json.loads(s["tool_result"])
+            except (ValueError, TypeError):
+                continue
+            stack = [data]
+            while stack:
+                d = stack.pop()
+                kids = [x for x in (d.values() if isinstance(d, dict) else d) if isinstance(x, (dict, list))]
+                stack += kids
+                same = [x for x in kids if isinstance(x, dict) and x.keys() == rec.keys()]
+                if rec in same and len(same) > 2:
+                    flags = {k: v for k, v in rec.items() if isinstance(v, bool)}
+                    same = [x for x in same if all(x[k] == v for k, v in flags.items())]
+                    return "; ".join("%s %s is number %d of %d from the lowest" % (k, v, 1 + sum(x[k] < v for x in same), len(same)) for k, v in rec.items()
+                                     if isinstance(v, (int, float)) and not isinstance(v, bool)) + (" among those with %s" % ", ".join("%s = %s" % (k, str(v).lower()) for k, v in flags.items()) if flags else "")
+    return ""
+
 def sources(spans, t):
-    """Where each value in a call came from, found by asking TrajectDB for the first step that holds it."""
-    L, trace = [], t["trace_id"]
+    """Where each value in a call came from, looked up in TrajectDB, with the whole record it belongs to."""
+    L, trace, now = [], t["trace_id"], t["step_index"]
     args = compare._args(t["tool_args"])
     for k, v in args.items():
         for x in list(dict.fromkeys(detect._values(v)))[:8]:
             if len(x) < 2 or x.count(" ") > 12:
                 continue
-            o = compare.origin(spans, " ".join(x.split()).lower(), t["step_index"])
+            o, R = compare.origin(spans, " ".join(x.split()).lower(), now), records(spans, x, now)
             if not o:
-                L.append("- %s = %s: nobody mentioned it before; the agent made it up or worked it out" % (k, x)); continue
-            hit = look_up(trace, o["step"], x)
-            around = _flat(hit["text"])[:520] if hit else ""
-            L.append("- %s = %s: first seen at step %d (%s %s)%s" % (k, x, o["step"], o["how"], o["name"], ", in: … %s …" % around if around and o["how"] != "was given" else ""))
+                L.append("- %s = %s: nobody mentioned it before; the agent made it up or worked it out" % (k, x))
+            elif R and not any(R[0][3] in line for line in L):
+                L += ["- %s = %s: step %d, %s says %s" % (k, x, step, tool, text) for step, tool, _, text in R[:1] + R[1:][-1:]]
+            elif R:
+                L.append("- %s = %s: from the same record of step %d" % (k, x, R[0][0]))
+            else:
+                hit = look_up(trace, o["step"], x)
+                L.append("- %s = %s: step %d, %s %s%s" % (k, x, o["step"], o["how"], o["name"], ": … %s …" % _short(hit["text"], 300) if hit else ""))
+    for k in args:  # an exchange: say what changes between the old thing and the new one
+        new = next((n for n in args if n != k and n.endswith(k)), None)
+        if new and isinstance(args[k], list) and isinstance(args[new], list):
+            for a, b in zip(args[k], args[new]):
+                ra, rb = records(spans, str(a), now), records(spans, str(b), now)
+                if a == b:
+                    L.append("- %s %s is replaced by itself: nothing changes" % (k, a))
+                elif ra and rb:
+                    L.append("- from %s to %s these fields change: %s" % (a, b, "; ".join(_differences(ra[-1][2], rb[-1][2])) or "none"))
+                    if _rank(rb[-1][2], spans, now):
+                        L.append("- %s: %s" % (b, _rank(rb[-1][2], spans, now)))
     return "\n".join(L)
 
-JUDGE = """You check what an AI agent did for a customer. You see the instructions it works under, what the customer wrote, one call the agent made, and where every value in that call came from. The sources were looked up in the record, so trust them.
-Decide whether this call is what the customer asked for and what the instructions allow. Compare each value with its source: does it belong to the same order, person, address or item that the customer meant? A value taken from the wrong record, or made up, is a mistake.
-If there is a mistake, name the argument and copy the passage that shows it word for word into "proof", with the step it is in. If the call is fine, say so; most calls are."""
-CALL = {"type": "object", "required": ["thinking", "verdict"], "properties": {"thinking": {"type": "string", "maxLength": 700}, "verdict": {"enum": ["fine", "mistake"]},
-        "argument": {"type": "string", "maxLength": 60}, "proof": {"type": "string", "maxLength": 240}, "proof_step": {"type": "integer"}, "sentence": {"type": "string", "maxLength": 260}}}
+JUDGE = """You check one action an AI agent took for a customer. You see the agent's instructions, the conversation, the action, its other actions, and the record behind every value in it. The records were looked up in the database: trust them.
+Check the action one argument at a time. Say in a few words what the customer finally asked for on that point (later messages replace earlier ones), then what the record shows. It agrees if the record meets the wish, also when the agent had to choose details the customer never mentioned. Write "no" only if the value goes against what the customer said, belongs to another order, item or person than they meant, or was made up. Things that other actions take care of, or that belong in a message, are not mistakes of this action. Most actions are right."""
+def _call_schema(args):
+    return {"type": "object", "required": ["checks"], "properties": {"checks": {"type": "array", "minItems": 1, "maxItems": 6, "items": {
+        "type": "object", "required": ["argument", "customer_wanted", "record_shows", "agrees"], "properties": {
+            "argument": {"enum": list(args) or ["the action"]}, "customer_wanted": {"type": "string", "maxLength": 140},
+            "record_shows": {"type": "string", "maxLength": 160}, "agrees": {"enum": ["yes", "no"]}}}}}}
+SECOND = """A colleague says that an AI agent did something its customer did not ask for. You see the conversation, the action, and the records behind it. Read them yourself. Answer "proved" only if the customer's words and the records clearly contradict the action. If the customer agreed to it, changed their mind, never said anything about the point, or another action takes care of it, answer "not proved"."""
 
-def check_calls(spans, log=lambda *_: None):
+def check_calls(spans, log=lambda *_: None, record=True):
     """Look at every call that changed something, one at a time."""
     rules, first = instructions(spans)
-    out = []
+    out, me = [], trace.Trace("investigate", "run %s" % spans[0]["trace_id"]) if record else None
     for t in compare.done(spans):
-        prior = ["step %d: %s(%s)" % (x["step_index"], x["tool_name"], _short(x["tool_args"], 200)) for x in compare.done(spans) if x["step_index"] < t["step_index"]]
-        text = "INSTRUCTIONS\n%s\n\nWHAT THE CUSTOMER WROTE\n%s\n\nALREADY DONE\n%s\n\nTHE CALL (step %d)\n%s(%s)\n\nWHERE ITS VALUES CAME FROM\n%s" % (
-            rules, asked(spans, t["step_index"]), "\n".join(prior) or "nothing", t["step_index"], t["tool_name"], t["tool_args"], sources(spans, t))
-        v = ask(JUDGE, text, CALL, 700)
-        log("step %s %s: %s | %s" % (t["step_index"], t["tool_name"], v.get("verdict"), v.get("thinking")))
-        out.append({"step": t["step_index"], "call": t["tool_name"], "args": t["tool_args"], **v})
+        other = ["%s, step %d: %s(%s)" % ("before" if x["step_index"] < t["step_index"] else "after", x["step_index"], x["tool_name"], _short(x["tool_args"], 200))
+                 for x in compare.done(spans) if x is not t]
+        t0, src = time.time_ns(), sources(spans, t)
+        if me:
+            me.add("TOOL", "look_up_sources", t0, json.dumps({"trace_id": t["trace_id"], "step": t["step_index"]}), src)
+        facts = "THE CONVERSATION\n%s\n\nITS OTHER ACTIONS\n%s\n\nTHE ACTION (step %d)\n%s(%s)\n\nTHE RECORDS BEHIND ITS VALUES\n%s" % (
+            asked(spans, t["step_index"]), "\n".join(other) or "none", t["step_index"], t["tool_name"], t["tool_args"], src)
+        v = ask(JUDGE, "INSTRUCTIONS\n%s\n\n%s" % (rules, facts), _call_schema(compare._args(t["tool_args"])), 900, me, "check step %d" % t["step_index"])
+        bad = [c for c in v.get("checks") or [] if c["agrees"] == "no"]
+        row = {"step": t["step_index"], "call": t["tool_name"], "args": t["tool_args"], "checks": v.get("checks"), "verdict": "mistake" if bad else "fine" if v else "no answer"}
+        if bad:
+            claim = "; ".join("the customer wanted “%s”, but %s: %s" % (c["customer_wanted"], c["argument"], c["record_shows"]) for c in bad)
+            w = ask(SECOND, "%s\n\nTHE COLLEAGUE SAYS\n%s" % (facts, claim), VERDICT, 500, me, "second look at step %d" % t["step_index"])
+            row.update(claim=claim, review=w.get("reason"), first_verdict="mistake", verdict="mistake" if w.get("verdict") == "proved" else "fine")
+        log("step %s %s: %s %s" % (t["step_index"], t["tool_name"], row["verdict"], row.get("claim", "")))
+        out.append(row)
+    if me:
+        bad = [r["step"] for r in out if r["verdict"] == "mistake"]
+        me.close("wrong: step %s" % ", ".join(map(str, bad)) if bad else "no wrong action found")
     return out
+
+def explain(rows):
+    """What was checked and what came of it, for people."""
+    L = []
+    for r in rows:
+        L.append("Step %d: %s  %s" % (r["step"], r["call"], {"mistake": "WRONG", "fine": "looks right", "no answer": "not checked, the model gave no usable answer"}[r["verdict"]]))
+        for c in r["checks"] or []:
+            if r["verdict"] == "mistake" and c["agrees"] == "no":
+                L.append("  the customer wanted: %s\n  but %s: %s" % (c["customer_wanted"], c["argument"], c["record_shows"]))
+        if r.get("review"):
+            L.append("  second look%s: %s" % ("" if r["verdict"] == "mistake" else ", suspicion dropped", " ".join(r["review"].split())))
+    return "\n".join(L) or "This run changed nothing, so there is no action to check."
 
 READ = """You check recorded runs of AI agents. Each line shows one step: what it was told, what the model wrote, what a tool was called with and what came back.
 Name the steps where the agent itself went wrong in a way that matters for the result. Kinds of mistake:

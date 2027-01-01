@@ -1,9 +1,10 @@
 """python -m whereitbroke load <file or folder> --project NAME
 python -m whereitbroke find --project NAME [--trace ID] [--json]
 python -m whereitbroke report --project NAME [--trace ID] [--out report.html]
-python -m whereitbroke compare --project NAME --bad ID --good ID [ID ...] [--json] [--out compare.html]"""
+python -m whereitbroke compare --project NAME --bad ID --good ID [ID ...] [--json] [--out compare.html]
+python -m whereitbroke investigate --project NAME --trace ID [--json]   (needs a language model, see README)"""
 import argparse, json, sys
-from . import compare, db, detect, load, report
+from . import compare, db, detect, investigate, load, report
 
 def main():
     if hasattr(sys.stdout, "reconfigure"):
@@ -14,6 +15,7 @@ def main():
     a = sub.add_parser("find"); a.add_argument("--project", default="runs"); a.add_argument("--trace"); a.add_argument("--json", action="store_true")
     a = sub.add_parser("report"); a.add_argument("--project", default="runs"); a.add_argument("--trace"); a.add_argument("--out", default="report.html")
     a = sub.add_parser("compare"); a.add_argument("--project", default="runs"); a.add_argument("--bad", required=True); a.add_argument("--good", required=True, nargs="+"); a.add_argument("--json", action="store_true"); a.add_argument("--out")
+    a = sub.add_parser("investigate"); a.add_argument("--project", default="runs"); a.add_argument("--trace", required=True); a.add_argument("--json", action="store_true")
     o = p.parse_args()
     if o.cmd == "load":
         n = runs = 0
@@ -43,6 +45,12 @@ def main():
             print(json.dumps(c, indent=1, ensure_ascii=False)); return
         print("%s\n%s\nTrajectDB lines up the first %d steps with the good run that stays closest." % (o.bad, compare.explain(c), max(c["shared_steps"].values())))
         return
+    if o.cmd == "investigate":
+        run = detect.runs(o.project, o.trace).get(o.trace) or sys.exit("no such run in project %s: %s" % (o.project, o.trace))
+        rows = investigate.check_calls(run)
+        if o.json:
+            print(json.dumps(rows, indent=1, ensure_ascii=False)); return
+        print(investigate.explain(rows)); return
     spans = detect.runs(o.project, o.trace)
     found = {t: detect.find(s) for t, s in spans.items()}
     if o.json:
