@@ -200,6 +200,9 @@ def sources(spans, t):
             if len(x) < 2 or x.count(" ") > 12:
                 continue
             o, R = compare.origin(spans, " ".join(x.split()).lower(), now), records(spans, x, now)
+            for j, y in args.items():  # the same item can sit in two orders: if this call names one, leave out what was said about the other
+                mine = [r for r in R if isinstance(y, str) and j != k and "%s: %s" % (j, y) in r[3]]
+                R = [r for r in R if r in mine or j + ": " not in r[3]] if mine else R
             if not o:
                 L.append("- %s = %s: nobody mentioned it before; the agent made it up or worked it out" % (k, x))
             elif R and not any(R[0][3] in line for line in L):

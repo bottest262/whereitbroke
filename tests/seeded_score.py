@@ -1,6 +1,6 @@
 """Plant one known mistake in a run that went right, and see whether the agent finds it.
 
-python tests/seeded_score.py <tau-bench>/historical_trajectories/gpt-4o-retail.json [--n 20] [--seed 1] [--out results.json]
+python tests/seeded_score.py <tau-bench>/historical_trajectories/gpt-4o-retail.json [--n 20] [--seed 1] [--out results.json] [--skip earlier.json]
 
 A run that failed is a poor answer key for a judge: in many of them the agent did exactly what the (simulated)
 customer said, and the customer had misread the task. So we start from runs that passed, and change one value of one
@@ -69,6 +69,7 @@ def main():
     rnd.shuffle(R)
     rows, used, t0 = [], set(), time.time()
     old = json.load(open(out, encoding="utf8")) if out and os.path.exists(out) else []  # a rerun keeps the answers it already has
+    used |= {x["task"] for x in json.load(open(opt("--skip", ""), encoding="utf8"))} if "--skip" in sys.argv else set()  # leave out tasks scored before
     for r in R:
         if len(rows) >= 2 * n:
             break

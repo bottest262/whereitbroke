@@ -130,7 +130,7 @@ False alarms: when a passing run is compared with the other passing runs, `compa
 | one planted mistake: also blamed a correct step | 1 of 20 | 0 of 20 |
 | untouched run: reported nothing | 19 of 20 | 19 of 20 |
 
-What this does not show: 20 runs per column is a small sample, and the planted mistakes are wrong values, not missing steps or wrong decisions. Both columns cover the same shop and the same kind of tasks. In the held-out column, one of the 18 may be luck: in that task the model blamed the same step in the untouched run too, because it misread which order an item belonged to.
+What this does not show: 20 runs per column is a small sample, and the planted mistakes are wrong values, not missing steps or wrong decisions. Both columns cover the same shop and the same kind of tasks. In the held-out column, one of the 18 may be luck: in that task the model blamed the same step in the untouched run too. That false alarm was our fault, not the model's: the item sat in two of the customer's orders, and the lookup showed the wrong one as evidence. It is fixed since; the table shows the scores from before the fix, and new runs will be scored separately.
 
 ### To repeat the measurements
 
