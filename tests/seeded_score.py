@@ -53,14 +53,19 @@ def plant(spans, rnd):
         return None
     k = rnd.choice(sorted({w[0] for w in ways}))  # each kind of mistake equally often, whatever the run offers most of
     k, step, i, old, new = rnd.choice([w for w in ways if w[0] == k])
-    t = next(s for s in spans if s["step_index"] == step and s["kind"] == "TOOL")
-    args = json.loads(t["tool_args"])
+    fault = {"step": step, "argument": k, "was": old, "now": new}
+    return apply(spans, fault, i), fault
+
+def apply(spans, fault, i=None):
+    """Put the wrong value in."""
+    t = next(s for s in spans if s["step_index"] == fault["step"] and s["kind"] == "TOOL")
+    args, k = json.loads(t["tool_args"]), fault["argument"]
     if isinstance(args[k], list):
-        args[k][i] = new
+        args[k][args[k].index(fault["was"]) if i is None else i] = fault["now"]
     else:
-        args[k] = new
+        args[k] = fault["now"]
     t["tool_args"] = json.dumps(args)
-    return spans, {"step": step, "argument": k, "was": old, "now": new}
+    return spans
 
 def main():
     opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d

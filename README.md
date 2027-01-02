@@ -145,6 +145,19 @@ python tests/tau_score.py tau-bench/historical_trajectories/sonnet-35-new-retail
 python tests/seeded_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json --n 20 --seed 2   # needs a model, see Setup
 ```
 
+### Is the quoted evidence really in the records?
+
+Every check by `investigate` quotes what a record shows. `tests/evidence_eval.py` scores those quotes with Future AGI's [Agent Learning Kit](https://pypi.org/project/agent-learning-kit/): how far do the looked-up records support them? As a control, the same quotes are scored against the records of an action in another run.
+
+| Judge | Quotes | Own records | Records of another run | Own scores higher |
+| --- | --- | --- | --- | --- |
+| the kit's small entailment model | 40 single quotes | 0.83 | 0.78 | 0.05 |
+| gpt-oss-20b through the kit, our judge prompt | 20 actions | 0.72 | 0.03 | 0.85 |
+
+The first row looks better and is worthless: it gives wrong records nearly the same score. The second one can tell them apart. It has limits too: 20 actions from the held-out runs is a small sample, and the judge is the same model that wrote the quotes.
+
+The low scores led to a fix. For an address change the model often just repeated the new address, without saying where it came from, so a reader could not check it. Now the program itself adds where each value was found ("found in: step 5 get_user_details"), taken from the lookup and not from the model. On the 40 held-out runs (20 with a planted mistake, 20 untouched) it can do so for 257 of 259 checks. The scores above were measured before this change.
+
 ## Who made this
 
 Team Night Shift. The code was written by Claude, an AI, working for the team's one human member.

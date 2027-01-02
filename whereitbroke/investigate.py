@@ -234,6 +234,12 @@ def _call_schema(args):
             "record_shows": {"type": "string", "maxLength": 160}, "agrees": {"enum": ["yes", "no"]}}}}}}
 SECOND = """A colleague says that an AI agent did something its customer did not ask for. You see the conversation, the action, and the records behind it. Read them yourself. Answer "proved" only if the customer's words and the records clearly contradict the action. If the customer agreed to it, changed their mind, never said anything about the point, or another action takes care of it, answer "not proved"."""
 
+def sourced(checks, src):
+    """Add to each check where its value was found. Read from our own lookup, not from the model's words."""
+    for c in checks or []:
+        c["source"] = [" ".join(m) for m in dict.fromkeys(re.findall(r"^- %s = .*?: (?:from the same record of )?(step \d+),? ?(\w*)" % re.escape(c["argument"]), src, re.M))]
+    return checks
+
 def check_calls(spans, log=lambda *_: None, record=True):
     """Look at every call that changed something, one at a time."""
     rules, first = instructions(spans)
@@ -247,7 +253,7 @@ def check_calls(spans, log=lambda *_: None, record=True):
         facts = "THE CONVERSATION\n%s\n\nITS OTHER ACTIONS\n%s\n\nTHE ACTION (step %d)\n%s(%s)\n\nTHE RECORDS BEHIND ITS VALUES\n%s" % (
             asked(spans, t["step_index"]), "\n".join(other) or "none", t["step_index"], t["tool_name"], t["tool_args"], src)
         v = ask(JUDGE, "INSTRUCTIONS\n%s\n\n%s" % (rules, facts), _call_schema(compare._args(t["tool_args"])), 900, me, "check step %d" % t["step_index"])
-        bad = [c for c in v.get("checks") or [] if c["agrees"] == "no"]
+        bad = [c for c in sourced(v.get("checks"), src) or [] if c["agrees"] == "no"]
         row = {"step": t["step_index"], "call": t["tool_name"], "args": t["tool_args"], "checks": v.get("checks"), "verdict": "mistake" if bad else "fine" if v else "no answer"}
         if bad:
             claim = "; ".join("the customer wanted “%s”, but %s: %s" % (c["customer_wanted"], c["argument"], c["record_shows"]) for c in bad)
@@ -267,7 +273,7 @@ def explain(rows):
         L.append("Step %d: %s  %s" % (r["step"], r["call"], {"mistake": "WRONG", "fine": "looks right", "no answer": "not checked, the model gave no usable answer"}[r["verdict"]]))
         for c in r["checks"] or []:
             if r["verdict"] == "mistake" and c["agrees"] == "no":
-                L.append("  the customer wanted: %s\n  but %s: %s" % (c["customer_wanted"], c["argument"], c["record_shows"]))
+                L.append("  the customer wanted: %s\n  but %s: %s%s" % (c["customer_wanted"], c["argument"], c["record_shows"], "\n  found in: %s" % ", ".join(c["source"]) if c.get("source") else ""))
         if r.get("review"):
             L.append("  second look%s: %s" % ("" if r["verdict"] == "mistake" else ", suspicion dropped", " ".join(r["review"].split())))
     return "\n".join(L) or "This run changed nothing, so there is no action to check."
