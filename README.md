@@ -109,6 +109,18 @@ Many of these runs change something only once, which makes the first row easier 
 
 False alarms: when a passing run is compared with the other passing runs, `compare` correctly reports nothing in 0.89 of 808 held-out cases. Most of the rest are facts that one run mentioned and another did not. It needs at least one good run of the same task; without one, use `find`.
 
+### Checking each action with `investigate`
+
+`investigate` asks a model whether each action matches what the customer and the tools had said. To score it we need runs where the one mistake is known, so `tests/seeded_score.py` makes them. It takes tau-bench shop runs that **passed**, and changes one value of one action to another real value of the same kind that a tool had shown earlier in that run: another of the customer's orders, another item, another variant, another street. The same runs, untouched, count false alarms.
+
+| gpt-oss-20b on a laptop, medium reasoning | Runs | Result |
+| --- | --- | --- |
+| one planted mistake | 20 | named the right step in 20 |
+| | | also blamed a correct step in 1 |
+| untouched run | 20 | reported nothing in 19 |
+
+What this does not show: twenty runs is a small sample, the planted mistakes are wrong values and not missing steps or wrong decisions, and the instructions to the model were written while reading GPT-4o runs from this same data set. A score on runs from another agent is being measured.
+
 ### To repeat the measurements
 
 ```bash
@@ -119,6 +131,7 @@ python tests/trail_score.py trail-benchmark/benchmarking dev   # or: test
 
 git clone https://github.com/sierra-research/tau-bench
 python tests/tau_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json tau-bench/historical_trajectories/sonnet-35-new-airline.json
+python tests/seeded_score.py tau-bench/historical_trajectories/gpt-4o-retail.json --n 20   # needs a model, see Setup
 ```
 
 ## Who made this
