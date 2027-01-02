@@ -124,13 +124,13 @@ False alarms: when a passing run is compared with the other passing runs, `compa
 
 `investigate` asks a model whether each action matches what the customer and the tools had said. To score it we need runs where the one mistake is known, so `tests/seeded_score.py` makes them. It takes tau-bench shop runs that **passed**, and changes one value of one action to another real value of the same kind that a tool had shown earlier in that run: another of the customer's orders, another item, another variant, another street. The same runs, untouched, count false alarms.
 
-| gpt-oss-20b on a laptop, medium reasoning | GPT-4o runs (used while writing the prompt) | Claude 3.5 Sonnet runs (held out) |
-| --- | --- | --- |
-| one planted mistake: named the right step | 20 of 20 | 18 of 20 |
-| one planted mistake: also blamed a correct step | 1 of 20 | 0 of 20 |
-| untouched run: reported nothing | 19 of 20 | 19 of 20 |
+| gpt-oss-20b on a laptop, medium reasoning | GPT-4o runs (used while writing the prompt) | Claude 3.5 Sonnet runs (held out) | 20 more held-out tasks, after the fix below |
+| --- | --- | --- | --- |
+| one planted mistake: named the right step | 20 of 20 | 18 of 20 | 19 of 20 |
+| one planted mistake: also blamed a correct step | 1 of 20 | 0 of 20 | 0 of 20 |
+| untouched run: reported nothing | 19 of 20 | 19 of 20 | 20 of 20 |
 
-What this does not show: 20 runs per column is a small sample, and the planted mistakes are wrong values, not missing steps or wrong decisions. Both columns cover the same shop and the same kind of tasks. In the held-out column, one of the 18 may be luck: in that task the model blamed the same step in the untouched run too. That false alarm was our fault, not the model's: the item sat in two of the customer's orders, and the lookup showed the wrong one as evidence. It is fixed since; the table shows the scores from before the fix, and new runs will be scored separately.
+What this does not show: 20 runs per column is a small sample, and the planted mistakes are wrong values, not missing steps or wrong decisions. All columns cover the same shop and the same kind of tasks. In the second column, one of the 18 may be luck: in that task the model blamed the same step in the untouched run too. That false alarm was our fault, not the model's: the item sat in two of the customer's orders, and the lookup showed the wrong one as evidence. It is fixed since. The second column stays as it was measured; the third one uses 20 tasks that had not been scored before.
 
 ### To repeat the measurements
 
@@ -142,7 +142,8 @@ python tests/trail_score.py trail-benchmark/benchmarking dev   # or: test
 
 git clone https://github.com/sierra-research/tau-bench
 python tests/tau_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json tau-bench/historical_trajectories/sonnet-35-new-airline.json
-python tests/seeded_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json --n 20 --seed 2   # needs a model, see Setup
+python tests/seeded_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json --n 20 --seed 2 --out first.json   # needs a model, see Setup
+python tests/seeded_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json --n 20 --seed 3 --skip first.json
 ```
 
 ### Is the quoted evidence really in the records?
