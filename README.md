@@ -66,9 +66,20 @@ python -m whereitbroke compare --project demo --bad b2b2b2b2b2b2b2b2b2b2b2b2b2b2
 
 `python tests/test_examples.py` runs the checks without a server.
 
+### With a language model (optional)
+
+`investigate` asks a model about each action that changed something: does it match what the customer and the tools had said? It works with any server that speaks the OpenAI chat format. The scores below come from gpt-oss-20b (Apache-2.0) on [llama.cpp](https://github.com/ggml-org/llama.cpp), on a laptop with a 4 GB graphics card, where one run takes one to several minutes.
+
+```bash
+llama-server -m gpt-oss-20b-mxfp4.gguf -ngl 99 -ncmoe 22 -c 10240 --jinja --port 8080
+WIB_THINK=medium python -m whereitbroke investigate --project demo --trace b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+```
+
+`WIB_LLM_URL`, `WIB_LLM_MODEL` and `WIB_LLM_KEY` point it at another server.
+
 ## How it avoids making things up
 
-No language model takes part in the detection. Every finding comes from a rule, names one recorded step, and quotes the message or text that triggered it. If no rule fires, it says so.
+`find` and `compare` use no language model. Every finding there comes from a rule, names one recorded step, and quotes the message or text that triggered it. If no rule fires, it says so. Only `investigate` asks a model, and its output should be read as a pointer to a step to check, not as proof.
 
 ## How accurate is it?
 
