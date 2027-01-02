@@ -124,13 +124,13 @@ False alarms: when a passing run is compared with the other passing runs, `compa
 
 `investigate` asks a model whether each action matches what the customer and the tools had said. To score it we need runs where the one mistake is known, so `tests/seeded_score.py` makes them. It takes tau-bench shop runs that **passed**, and changes one value of one action to another real value of the same kind that a tool had shown earlier in that run: another of the customer's orders, another item, another variant, another street. The same runs, untouched, count false alarms.
 
-| gpt-oss-20b on a laptop, medium reasoning | Runs | Result |
+| gpt-oss-20b on a laptop, medium reasoning | GPT-4o runs (used while writing the prompt) | Claude 3.5 Sonnet runs (held out) |
 | --- | --- | --- |
-| one planted mistake | 20 | named the right step in 20 |
-| | | also blamed a correct step in 1 |
-| untouched run | 20 | reported nothing in 19 |
+| one planted mistake: named the right step | 20 of 20 | 18 of 20 |
+| one planted mistake: also blamed a correct step | 1 of 20 | 0 of 20 |
+| untouched run: reported nothing | 19 of 20 | 19 of 20 |
 
-What this does not show: twenty runs is a small sample, the planted mistakes are wrong values and not missing steps or wrong decisions, and the instructions to the model were written while reading GPT-4o runs from this same data set. A score on runs from another agent is being measured.
+What this does not show: 20 runs per column is a small sample, and the planted mistakes are wrong values, not missing steps or wrong decisions. Both columns cover the same shop and the same kind of tasks. In the held-out column, one of the 18 may be luck: in that task the model blamed the same step in the untouched run too, because it misread which order an item belonged to.
 
 ### To repeat the measurements
 
@@ -142,7 +142,7 @@ python tests/trail_score.py trail-benchmark/benchmarking dev   # or: test
 
 git clone https://github.com/sierra-research/tau-bench
 python tests/tau_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json tau-bench/historical_trajectories/sonnet-35-new-airline.json
-python tests/seeded_score.py tau-bench/historical_trajectories/gpt-4o-retail.json --n 20   # needs a model, see Setup
+python tests/seeded_score.py tau-bench/historical_trajectories/sonnet-35-new-retail.json --n 20 --seed 2   # needs a model, see Setup
 ```
 
 ## Who made this
